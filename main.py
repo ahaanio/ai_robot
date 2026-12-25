@@ -1,36 +1,10 @@
-"""
-RUNS ON THE ROBOT PICO (MicroPython). Save it on the Pico as main.py using Thonny.
 
-It drives the motors and plays sounds. Commands come from your phone or Jarvis over WiFi
-(through the ESP32), or from the laptop over the USB cable.
-
-Wires to the ESP32:   GP0 (pin 1) -> ESP32 GPIO21
-                      GP1 (pin 2) <- ESP32 GPIO47
-                      GND         -- ESP32 GND
-
-Commands (one per line):
-    FORWARD 2      drive forward for 2 seconds  (max 5)
-    BACK 1         drive backward for 1 second  (max 5, with your reversing beeps)
-    LEFT 90        turn left 90 degrees         (max 360)
-    RIGHT 45       turn right 45 degrees        (max 360)
-    STOP           stop right now
-    SPEED 3        speed level 1 to 4
-    SOUND happy    play a sound: startup, happy, sad, alert, beep, tune
-    PING           the Pico answers PONG (to check it's alive)
-
-The Pico answers each command with a line like "OK FORWARD 2.0", and says "DONE"
-when a move finishes.
-
-SAFETY: every move stops on its own when its time is up.
-"""
 
 import sys
 import time
 import select
 from machine import Pin, PWM, UART
 
-# --- Pins (unchanged from your code) -------------------------------------
-# in1/in2 + ena = right side motor,  in3/in4 + enb = left side motor
 in1 = Pin(15, Pin.OUT)
 in2 = Pin(16, Pin.OUT)
 in3 = Pin(18, Pin.OUT)
@@ -62,7 +36,6 @@ turn_speed    = 46000
 SPEED_LEVELS = {1: 25000, 2: 38000, 3: 52000, 4: 65535}
 SPEED_BEEPS  = {1: 400, 2: 550, 3: 700, 4: 900}
 
-# --- NEW: limits for laptop commands --------------------------------------
 MAX_MOVE_SECONDS = 5.0
 MAX_TURN_DEGREES = 360
 MS_PER_DEGREE = time_90_deg / 90   # uses your own 90-degree timing
@@ -74,7 +47,7 @@ last_beep_time   = time.ticks_ms()
 moving = False
 reversing = False
 beep_on = False
-usb_stop_at = None   # NEW: when the current laptop move should end (None = no laptop move)
+usb_stop_at = None 
 
 def beep(freq, ms):
     buzzer.freq(freq)
@@ -97,7 +70,6 @@ def startup_chime():
     time.sleep_ms(220)
     beep(392, 180)  # G4
 
-# NEW: short sounds Jarvis can play. Each is a list of (frequency, ms); 0 = silence.
 SOUNDS = {
     "happy": [(784, 100), (988, 100), (1175, 150)],
     "sad":   [(440, 200), (392, 200), (330, 400)],
@@ -196,8 +168,6 @@ def set_speed_level(level):
     if moving: apply_speed()
     if not tune_playing: beep(SPEED_BEEPS[level], 50)
 
-# --- NEW: commands from the laptop ----------------------------------------
-# The two wires to the ESP32. (The pull-up keeps the pin quiet if no ESP32 is attached.)
 esp32 = UART(0, baudrate=115200, tx=Pin(0), rx=Pin(1, Pin.IN, Pin.PULL_UP))
 
 def say(*words):
@@ -267,10 +237,10 @@ def add_letter(buffer, ch):
         if buffer:
             handle_usb(buffer)
         return ""
-    if not " " <= ch <= "~":   # ignore electrical noise
+    if not " " <= ch <= "~":   
         return buffer
     buffer += ch
-    return buffer if len(buffer) <= 64 else ""   # junk protection
+    return buffer if len(buffer) <= 64 else "" 
 
 startup_chime()
 say("READY")
@@ -279,13 +249,11 @@ try:
     while True:
         now = time.ticks_ms()
 
-        # NEW: read any letters the laptop has sent (without waiting if there are none)
         while usb_poll.poll(0):
             usb_buffer = add_letter(usb_buffer, sys.stdin.read(1))
         while esp32.any():
             esp32_buffer = add_letter(esp32_buffer, chr(esp32.read(1)[0]))
 
-        # NEW: end a laptop move when its time is up
         if usb_stop_at is not None and time.ticks_diff(usb_stop_at, now) <= 0:
             stop_car()
             say("DONE")
@@ -319,5 +287,5 @@ try:
 
         time.sleep_ms(10)
 finally:
-    stop_car()              # whatever happens (error, Ctrl+C in Thonny), the motors stop
+    stop_car()              
     buzzer.duty_u16(0)
