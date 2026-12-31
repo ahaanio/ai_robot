@@ -27,7 +27,7 @@ bool wifiWasConnected = false;
 
 bool startCamera() {
   camera_config_t config = {};
-  // How the camera is wired on the Freenove ESP32-S3 board (don't change these)
+
   config.pin_pwdn = -1;
   config.pin_reset = -1;
   config.pin_xclk = 15;
@@ -132,7 +132,7 @@ esp_err_t commandHandler(httpd_req_t* request) {
 
   for (char* letter = command.text; *letter; letter++) {
     if (*letter == '_') *letter = ' ';
-    else if (!isalnum(*letter) && *letter != '.') ok = false;   // ignore anything odd
+    else if (!isalnum(*letter) && *letter != '.') ok = false;   
   }
   if (!ok || command.text[0] == 0) {
     return httpd_resp_send_err(request, HTTPD_400_BAD_REQUEST, "bad command");
@@ -246,7 +246,7 @@ void setup() {
 
   WiFi.mode(WIFI_STA);
   WiFi.setHostname(ROBOT_NAME);
-  WiFi.setSleep(false);                                      // less lag
+  WiFi.setSleep(false);                          
   WiFi.begin(WIFI_NAME, WIFI_PASSWORD);
   Serial.print("Connecting to WiFi");
   int tries = 0;
