@@ -1,9 +1,4 @@
-"""
-PICK JARVIS'S VOICE. Plays every British male Kokoro voice, then the "AI system" effect
-at different strengths. Write down your favourites, then set them at the top of chatbot.py.
 
-Run it with:   python voice_samples.py
-"""
 
 from voice import BRITISH_MALE_VOICES, Mouth
 

@@ -1,11 +1,4 @@
-"""
-RUNS ON YOUR LAPTOP. Talks to the robot over the USB cable, or over WiFi through the ESP32.
-    Robot()                             USB cable, straight to the Pico
-    Robot(host="jarvis-robot.local")    WiFi, through the ESP32
-Used by robot_test.py and chatbot.py.
 
-Setup (once):   pip install pyserial   (you already did this for the LCD)
-"""
 
 import re
 import socket
@@ -15,7 +8,7 @@ import time
 import serial
 import serial.tools.list_ports
 
-PICO_USB_ID = 0x2E8A   # the "vendor ID" every Pico running MicroPython reports
+PICO_USB_ID = 0x2E8A   
 
 MOVES = ("FORWARD", "BACK", "LEFT", "RIGHT")
 SOUND_NAMES = ("startup", "happy", "sad", "alert", "beep", "tune")
@@ -34,7 +27,7 @@ class WifiConnection:
 
     def __init__(self, host, port=3333):
         self.socket = socket.create_connection((host, port), timeout=5)
-        self.socket.setsockopt(socket.IPPROTO_TCP, socket.TCP_NODELAY, 1)   # no waiting
+        self.socket.setsockopt(socket.IPPROTO_TCP, socket.TCP_NODELAY, 1) 
         self.buffer = b""
 
     def write(self, data):
@@ -80,20 +73,25 @@ class Robot:
             self.serial = serial.Serial(port, 115200, timeout=0.1)
         self.on_message = on_message
         self.running = True
+        self.connected = True             
         self.write_lock = threading.Lock()
-        self.finished = threading.Event()   # set when the Pico says a move/sound is done
-        self.job = 0                        # goes up by 1 every time a new plan starts
-        # A helper thread keeps reading what the Pico says in the background.
+        self.finished = threading.Event()   
+        self.job = 0                  
+        
         threading.Thread(target=self._read_loop, daemon=True).start()
         print(f"Connected to the robot on {host or port}.")
 
-    def send(self, command):
-        """Send one command right now, like "FORWARD 2", "LEFT 90" or "SOUND happy"."""
+    def send(self, command, job=None):
+        """Send one command right now, like "FORWARD 2", "LEFT 90" or "SOUND happy".
+        If it's part of a plan (job), it's dropped when that plan has been cancelled."""
         try:
             with self.write_lock:
+                if job is not None and job != self.job:
+                    return   # STOP got here first
                 self.serial.write((command.strip() + "\n").encode("ascii", "ignore"))
-        except OSError as error:   # cable unplugged or WiFi lost
-            self.job += 1          # give up on the rest of the plan
+        except OSError as error:   
+            self.job += 1          
+            self.connected = False
             print(f"\n  (Lost the robot, so it didn't get '{command}': {error})")
 
     def run(self, commands):
@@ -104,7 +102,7 @@ class Robot:
                          daemon=True).start()
 
     def stop(self):
-        self.job += 1   # cancel any plan that's still running
+        self.job += 1  
         self.send("STOP")
 
     def close(self):
@@ -118,39 +116,66 @@ class Robot:
     def _run_job(self, job, commands):
         for command in commands:
             if job != self.job:
-                return   # a newer plan (or STOP) took over
+                return   
             name = command.split()[0]
             self.finished.clear()
-            self.send(command)
+            self.send(command, job)
             if name in MOVES:
-                self.finished.wait(timeout=7)   # the Pico says DONE when the move ends
-                time.sleep(0.2)                 # tiny pause between moves
+                self.finished.wait(timeout=7)  
+                time.sleep(0.2)                
             elif name == "SOUND":
-                self.finished.wait(timeout=3)   # the Pico says OK when the sound ends
+                self.finished.wait(timeout=3)   
 
     def _read_loop(self):
         while self.running:
             try:
                 line = self.serial.readline().decode("ascii", "ignore").strip()
             except (OSError, TypeError, AttributeError):
-                break   # cable unplugged, WiFi lost or connection closed
+                self.connected = False
+                self.job += 1
+                self.finished.set()
+                break   
             if not line:
                 continue
             if line == "DONE" or line.startswith("OK SOUND") or line.startswith("ERROR"):
                 self.finished.set()
-            if line == "PHONE":       # someone is driving from the control page:
-                self.job += 1         # they're in charge, so drop Jarvis's plan
+            if line == "PHONE":       
+                self.job += 1        
                 self.finished.set()
-                continue
             if self.on_message:
                 self.on_message(line)
 
-
-# ---------------------------------------------------------------------------
-# For Jarvis: find commands like [FORWARD 2] or [SOUND happy] in his reply.
-# ---------------------------------------------------------------------------
 TAG = re.compile(r"\[\s*(FORWARD|BACK|LEFT|RIGHT|STOP|SPEED|SOUND)\s*([\w.]*)\s*\]",
                  re.IGNORECASE)
+
+
+REFUSAL = re.compile(r"\b(can'?t|cannot|can not|won'?t|unable|not able|afraid|don'?t know (how|where))\b",
+                     re.IGNORECASE)
+
+CAN_DO = re.compile(r"\b(forwards?|ahead|straight|back|backwards?|reverse|left|right|turn|spin|"
+                    r"rotate|stop|halt|speed|faster|slower|slow|honk|horn|beep|tune|song|music|"
+                    r"sounds?|noise|dance|square|triangle|circle|drive|move)\b", re.IGNORECASE)
+GOES_TO_PLACE = re.compile(r"\b(go|drive|head|move|get|come|take me) (over |back )?(to|into) (the|my|your|his|her|our) (?!left|right|side|front|back|\w* ?speed)",
+                           re.IGNORECASE)
+
+
+MAX_PLAN = 12   
+
+
+def make_words_match(user_text, spoken, commands):
+    """Stops him saying "I can't do that" while doing it.
+    Something he can do  -> do it, and say so.    Something he can't -> don't move."""
+    moves = [c for c in commands if c != "STOP"]
+    if moves and GOES_TO_PLACE.search(user_text):
+        return ("I can't find my own way there yet, sir. Give me directions, "
+                "like forward or turn left."), []
+    if len(commands) > MAX_PLAN:
+        return "I got rather carried away there, sir. Could you ask me again?", []
+    if not moves or not REFUSAL.search(spoken.replace("\u2019", "'")):
+        return spoken, commands
+    if CAN_DO.search(user_text):
+        return "Right away, sir.", commands
+    return spoken, [c for c in commands if c == "STOP"]
 
 
 def split_commands(reply):
@@ -162,5 +187,7 @@ def split_commands(reply):
         if name == "SOUND":
             arg = arg.lower() if arg.lower() in SOUND_NAMES else "beep"
         commands.append(f"{name} {arg}".strip())
-    text = " ".join(TAG.sub("", reply).split())
+    text = TAG.sub("", reply)
+    text = re.sub(r"\[[A-Z]+[^\]]*\]", "", text)   # drop made-up commands like [JUMP]
+    text = " ".join(text.split())
     return text, commands

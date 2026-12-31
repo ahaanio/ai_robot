@@ -1,9 +1,4 @@
-"""
-TEST THE MICROPHONE AND SPEAKERS WITHOUT ANY JARVIS. You speak, it writes down what you
-said, and repeats it back out loud.
 
-Run it with:   python voice_test.py      (say or type 'quit' to exit)
-"""
 
 from voice import Ears, Mouth
 

@@ -1,16 +1,8 @@
-"""
-Jarvis's EARS and MOUTH. Used by voice_test.py, voice_samples.py and chatbot.py.
 
-EARS:  your microphone -> Whisper (AI speech recognition, ~74M weights) -> text
-MOUTH: text -> Kokoro (AI text-to-speech, ~82M weights) -> "AI system" effect -> speakers
-
-Both are separate, ready-made AI models that run offline on your GPU.
-
-Setup (once):   pip install openai-whisper sounddevice kokoro
-The first run downloads Whisper (~140 MB) and Kokoro (~330 MB). After that, no internet needed.
-"""
-
+import re
+import sys
 import time
+import types
 from collections import deque
 
 import numpy as np
@@ -26,9 +18,6 @@ SPEECH_RATE = 24000   # Kokoro produces 24,000 sound samples per second
 BRITISH_MALE_VOICES = ["bm_george", "bm_lewis", "bm_daniel", "bm_fable"]
 
 
-# ===========================================================================
-# EARS
-# ===========================================================================
 class Ears:
     """Records from the microphone and turns speech into text with Whisper."""
 
@@ -63,7 +52,6 @@ class Ears:
                                        initial_prompt="Jarvis")
         return result["text"].strip()
 
-    # ---- Hands-free listening (for the wake word) --------------------------
     def calibrate(self, seconds=1.0):
         """Measure how loud the room is when nobody is talking, to set the 'speech' level."""
         print("  Measuring background noise... stay quiet for a second.")
@@ -82,9 +70,9 @@ class Ears:
         """
         if not hasattr(self, "threshold"):
             self.calibrate()
-        block_seconds = 0.03                                  # check the mic every 30 ms
+        block_seconds = 0.03                                 
         block = int(MIC_RATE * block_seconds)
-        before_speech = deque(maxlen=10)                      # keep the last 0.3 s, so the first word isn't cut off
+        before_speech = deque(maxlen=10)                    
         recording = []
         speaking = False
         quiet_blocks = 0
@@ -95,11 +83,11 @@ class Ears:
             while True:
                 data, _ = mic.read(block)
                 chunk = data[:, 0].copy()
-                loud = np.sqrt(np.mean(chunk ** 2)) > self.threshold   # "volume" of this 30 ms
+                loud = np.sqrt(np.mean(chunk ** 2)) > self.threshold  
 
                 if not speaking:
                     before_speech.append(chunk)
-                    if loud:                                   # someone started talking
+                    if loud:                                   
                         speaking = True
                         recording = list(before_speech)
                     elif start_timeout and time.time() - started_waiting > start_timeout:
@@ -107,13 +95,13 @@ class Ears:
                 else:
                     recording.append(chunk)
                     quiet_blocks = 0 if loud else quiet_blocks + 1
-                    if quiet_blocks >= quiet_needed:            # they've stopped talking
+                    if quiet_blocks >= quiet_needed:           
                         break
                     if len(recording) * block_seconds > max_seconds:
                         break
 
         audio = np.concatenate(recording)
-        if len(audio) < MIC_RATE * 0.5:                         # too short: a cough, a click, a door
+        if len(audio) < MIC_RATE * 0.5:
             return ""
         return self.transcribe(audio)
 
@@ -130,16 +118,14 @@ def split_wake_word(text):
     "What's for dinner?"        ->  (False, "")
     """
     words = text.split()
-    for i, word in enumerate(words[:3]):                       # allow "Hey Jarvis" / "OK Jarvis"
+    for i, word in enumerate(words[:3]):
         if word.lower().strip(",.!?;:'\"") in WAKE_WORDS:
             rest = " ".join(words[i + 1:]).lstrip(" ,.!?;:")
             return True, rest
     return False, ""
 
 
-# ===========================================================================
-# MOUTH
-# ===========================================================================
+
 def ai_effect(audio, strength=0.5):
     """Make the voice sound like an AI system speaking through a building's speakers.
 
@@ -152,12 +138,12 @@ def ai_effect(audio, strength=0.5):
         return audio
     out = audio.copy()
 
-    # 1. Echo: (delay in milliseconds, how loud the copy is)
+
     for delay_ms, loudness in [(23, 0.35), (41, 0.25), (67, 0.15), (97, 0.08)]:
         d = int(SPEECH_RATE * delay_ms / 1000)
         out[d:] += audio[:-d] * loudness * strength
 
-    # 2. Less bass: a blurred copy of the sound contains only the deep parts; subtract some of it
+
     bass = np.convolve(out, np.ones(48) / 48, mode="same")
     out = out - 0.3 * strength * bass
 
@@ -172,19 +158,46 @@ class Mouth:
     """Speaks text out loud with the Kokoro text-to-speech model."""
 
     def __init__(self, voice="bm_george", speed=1.0, effect=0.5):
-        from kokoro import KPipeline
         print(f"Loading Kokoro text-to-speech (voice: {voice})...")
-        # lang_code "b" = British English pronunciation
-        self.pipeline = KPipeline(lang_code="b", repo_id="hexgrad/Kokoro-82M", device=DEVICE)
+        self.say_as = None   # only used by plan B
+        try:
+            import spacy   
+            from kokoro import KPipeline
+        
+            self.pipeline = KPipeline(lang_code="b", repo_id="hexgrad/Kokoro-82M", device=DEVICE)
+        except ImportError:
+            
+            print("  (spaCy isn't available, so using espeak for pronunciation instead.)")
+            sys.modules["spacy"] = types.ModuleType("spacy")   # an empty stand-in, never used
+            from kokoro import KPipeline
+            from misaki.espeak import EspeakFallback
+            # "e" skips the part that needs spaCy. The words still get British pronunciation.
+            self.pipeline = KPipeline(lang_code="e", repo_id="hexgrad/Kokoro-82M", device=DEVICE)
+            self.say_as = EspeakFallback(british=True)
         self.voice = voice
-        self.speed = speed      # 1.0 = normal, 0.9 = a bit slower and calmer
+        self.speed = speed      
         self.effect = effect
+
+    def _speech_parts(self, text):
+        """Yields Kokoro's audio, one part at a time."""
+        if self.say_as is None:
+            yield from self.pipeline(text, voice=self.voice, speed=self.speed)
+            return
+        for sentence in re.split(r"(?<=[.!?;:])\s+|\n+", text):
+        
+            words = sentence.split()
+            for i in range(0, len(words), 40):
+                piece = types.SimpleNamespace(text=" ".join(words[i:i + 40]))
+                sounds, _ = self.say_as(piece)
+                if sounds:
+                    yield from self.pipeline.generate_from_tokens(sounds[:510], voice=self.voice,
+                                                                  speed=self.speed)
 
     def make_audio(self, text):
         """Turn text into a list of sound samples (without playing it)."""
         pieces = []
-        # Kokoro splits long text into sentences and makes the audio for each one
-        for _, _, audio in self.pipeline(text, voice=self.voice, speed=self.speed):
+        
+        for _, _, audio in self._speech_parts(text):
             if audio is not None:
                 if isinstance(audio, torch.Tensor):
                     audio = audio.detach().cpu().numpy()

@@ -1,17 +1,4 @@
-"""
-A mini chatbot that runs in your terminal, on your own GPU. No internet needed after setup.
 
-It uses a small, real, pre-trained language model (Qwen2.5 1.5B Instruct, about 1.5 billion
-weights). Under the hood it does exactly what your tiny GPT does: predict the next piece of
-text, add it, repeat. The difference is that it was trained on trillions of words, and then
-trained again on example conversations so it answers like an assistant.
-
-Setup (once):   pip install transformers
-Run it with:    python chatbot.py
-
-The first run downloads the model (about 3 GB). After that it loads from your disk.
-Commands while chatting:   reset  = forget the conversation     quit = exit
-"""
 
 import time
 
@@ -44,9 +31,13 @@ JARVIS_VOICE = "bm_george"   # bm_george, bm_lewis, bm_daniel or bm_fable
 VOICE_EFFECT = 0.5           # "AI system" sound: 0 = none, 0.5 = subtle, 1 = strong
 VOICE_SPEED = 1.0            # 0.9 = calmer, 1.1 = brisker
 
-# Robot body (needs robot_link.py, and the robot Pico plugged in by USB with Thonny closed).
+# Robot body (needs robot_link.py, and the robot switched on, on the same WiFi as this laptop).
 # Jarvis drives it by putting commands like [FORWARD 2] in his replies.
 USE_ROBOT = True
+ROBOT_ADDRESS = "jarvis-robot.local"   # WiFi, through the ESP32 (or its number, like "192.168.x.x").  "" = USB cable
+
+# Eyes (needs vision.py and the robot on WiFi). He takes a photo when you ask what he can see.
+USE_EYES = True
 
 device = "cuda" if torch.cuda.is_available() else "cpu"
 
@@ -79,17 +70,20 @@ n_weights = sum(p.numel() for p in model.parameters())
 print(f"Loaded! The model has {n_weights:,} weights.\n")
 
 ears = mouth = None
-if USE_VOICE_LISTEN or USE_VOICE_SPEAK:
+if USE_VOICE_SPEAK:
     try:
-        from voice import Ears, Mouth, split_wake_word
-        if USE_VOICE_SPEAK:
-            mouth = Mouth(voice=JARVIS_VOICE, speed=VOICE_SPEED, effect=VOICE_EFFECT)
-        if USE_VOICE_LISTEN:
-            ears = Ears()
-    except Exception as error:   # missing library or no microphone? Carry on typing instead.
-        print(f"(Voice not available, continuing with text only: {error})")
+        from voice import Mouth
+        mouth = Mouth(voice=JARVIS_VOICE, speed=VOICE_SPEED, effect=VOICE_EFFECT)
+    except Exception as error:   # carry on without his voice
+        print(f"\n*** JARVIS CAN'T SPEAK: {error}\n")
+if USE_VOICE_LISTEN:
+    try:
+        from voice import Ears, split_wake_word
+        ears = Ears()
+    except Exception as error:   # missing library? Carry on typing instead.
+        print(f"\n*** JARVIS CAN'T LISTEN, so type instead: {error}\n")
 
-from robot_link import Robot, split_commands
+from robot_link import Robot, make_words_match, split_commands
 
 
 def robot_says(message):
@@ -101,9 +95,18 @@ def robot_says(message):
 robot = None
 if USE_ROBOT:
     try:
-        robot = Robot(on_message=robot_says)
+        robot = Robot(on_message=robot_says, host=ROBOT_ADDRESS)
     except Exception as error:   # not plugged in? Carry on without the body.
         print(f"(Robot not connected, continuing without it: {error})")
+
+eyes = None
+needs_eyes = lambda question: False
+if USE_EYES and ROBOT_ADDRESS:
+    try:
+        from vision import Eyes, needs_eyes
+        eyes = Eyes(ROBOT_ADDRESS)
+    except Exception as error:   # carry on without seeing
+        print(f"\n*** JARVIS CAN'T SEE: {error}\n")
 
 # The streamer prints each new token the moment it's generated, so you watch it "type".
 streamer = TextStreamer(tokenizer, skip_prompt=True, skip_special_tokens=True)
@@ -188,7 +191,13 @@ while True:
     if not user_text:
         continue
 
-    messages.append({"role": "user", "content": user_text})
+    question = user_text
+    if needs_eyes(user_text):
+        # Take a photo and add a note about what's in it, so he can answer from that
+        note = eyes.look() if eyes else "(Camera: not working)"
+        print(f"   {note}")
+        question = f"{user_text}\n{note}"
+    messages.append({"role": "user", "content": question})
 
     # The "chat template" turns the list of messages into the exact text format the model
     # was trained on, with special markers for who is speaking. Something like:
@@ -205,7 +214,7 @@ while True:
             **inputs,
             max_new_tokens=512,    # the longest answer allowed (in tokens)
             do_sample=True,        # pick randomly by probability, like your tiny GPT did
-            temperature=0.7,       # lower = safer, more predictable; higher = more creative
+            temperature=0.3,       # low, so he follows commands reliably. Lower = safer, more predictable; higher = more creative
             top_p=0.9,             # ignore the least likely 10% of tokens (avoids nonsense)
             streamer=streamer,
             pad_token_id=tokenizer.eos_token_id,
@@ -215,12 +224,17 @@ while True:
     # Keep only the NEW tokens (the answer), turn them back into text, and remember them.
     new_tokens = output[0][inputs["input_ids"].shape[1]:]
     reply = tokenizer.decode(new_tokens, skip_special_tokens=True)
-    messages.append({"role": "assistant", "content": reply})
 
     print(f"   [{len(new_tokens)} tokens in {seconds:.1f}s = {len(new_tokens) / seconds:.0f} tokens/sec]")
 
     # Pull out robot commands like [FORWARD 2]: the robot does them, the mouth skips them.
-    spoken, robot_commands = split_commands(reply)
+    first_words, first_commands = split_commands(reply)
+    spoken, robot_commands = make_words_match(user_text, first_words, first_commands)
+    if (spoken, robot_commands) != (first_words, first_commands):
+        # He said he couldn't do it but added commands anyway, so we fixed the reply.
+        reply = " ".join([spoken] + [f"[{c}]" for c in robot_commands])
+        print(f"   (corrected: {reply})")
+    messages.append({"role": "assistant", "content": reply})   # remember it for next time
     if robot_commands:
         if robot:
             print(f"   [robot: {' -> '.join(robot_commands)}]")

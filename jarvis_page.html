@@ -1,0 +1,815 @@
+<!DOCTYPE html>
+<html lang="en">
+<head>
+<meta charset="utf-8">
+<title>Jarvis</title>
+<meta name="viewport" content="width=device-width,initial-scale=1,viewport-fit=cover">
+<meta name="apple-mobile-web-app-capable" content="yes">
+<meta name="mobile-web-app-capable" content="yes">
+<meta name="apple-mobile-web-app-status-bar-style" content="black-translucent">
+<meta name="theme-color" content="#12171c">
+<link rel="manifest" href="/manifest.json">
+<link rel="icon" href="/icon.png">
+<link rel="apple-touch-icon" href="/icon.png">
+<style>
+  :root{
+    --bg:#12171c; --side:#0d1115; --raised:#1c242b; --line:#2a343d; --text:#e4e9ed;
+    --soft:#93a1ad; --brass:#f0a742; --on-brass:#231603; --stop:#d8403a; --good:#5fc08a;
+    color-scheme:dark;
+  }
+  @media (prefers-color-scheme:light){:root{
+    --bg:#fbfcfd; --side:#eff2f5; --raised:#e6ebef; --line:#d3dbe1; --text:#19222a;
+    --soft:#586773; --brass:#a96405; --on-brass:#ffffff; --stop:#c4302b; --good:#23794a;
+    color-scheme:light;
+  }}
+  *{box-sizing:border-box}
+  [hidden]{display:none!important}
+  html,body{height:100%;margin:0}
+  body{background:var(--bg);color:var(--text);font:16px/1.55 system-ui,"Segoe UI",sans-serif;
+       -webkit-text-size-adjust:100%;overflow:hidden}
+  button,input,textarea{font:inherit;color:inherit}
+  button{border:0;background:none;cursor:pointer;touch-action:manipulation}
+  :focus-visible{outline:2px solid var(--brass);outline-offset:2px}
+  svg{width:20px;height:20px;fill:none;stroke:currentColor;stroke-width:2;
+      stroke-linecap:round;stroke-linejoin:round;display:block}
+
+  /* The ring: Jarvis's face. It turns while he's thinking and moves with his voice. */
+  .ring{width:22px;height:22px;flex:none;border-radius:50%;border:3px solid var(--brass);
+        border-right-color:transparent;position:relative;transform:rotate(-45deg)}
+  .ring::after{content:"";position:absolute;inset:0;margin:auto;width:6px;height:6px;
+               border-radius:50%;background:var(--brass)}
+  .thinking .ring{animation:turn 1s linear infinite}
+  .speaking .ring{transform:rotate(-45deg) scale(calc(1 + .4*var(--loud,0)))}
+  @keyframes turn{to{transform:rotate(315deg)}}
+  @media (prefers-reduced-motion:reduce){*{animation-duration:3s!important;transition:none!important}}
+
+  /* Layout: chats | conversation | robot */
+  #app{display:grid;grid-template-columns:260px minmax(0,1fr) auto;height:100vh;height:100dvh}
+  #side{background:var(--side);display:flex;flex-direction:column;min-height:0;
+        padding:calc(14px + env(safe-area-inset-top)) 12px 14px;gap:10px}
+  .brand{display:flex;align-items:center;gap:10px;font-weight:650;font-size:18px;padding:2px 6px}
+  #new{display:flex;align-items:center;gap:10px;padding:10px 12px;border-radius:10px;
+       background:var(--raised);text-align:left}
+  #chats{flex:1;overflow:auto;margin:0;padding:0;list-style:none}
+  #chats li{display:flex;border-radius:10px}
+  #chats li:hover,#chats li.on{background:var(--raised)}
+  #chats .open{flex:1;min-width:0;text-align:left;padding:9px 12px;white-space:nowrap;
+               overflow:hidden;text-overflow:ellipsis;font-size:15px}
+  #chats .bin{width:40px;color:var(--soft);display:grid;place-items:center;opacity:0}
+  #chats li:hover .bin,#chats li.on .bin,#chats .bin:focus-visible{opacity:1}
+  #chats .bin svg{width:16px;height:16px}
+  .hint{color:var(--soft);font-size:14px;padding:4px 12px}
+
+  main{display:flex;flex-direction:column;min-width:0;min-height:0}
+  header{display:flex;align-items:center;gap:8px;border-bottom:1px solid var(--line);
+         padding:calc(8px + env(safe-area-inset-top)) 12px 8px}
+  .icon{width:44px;height:44px;border-radius:10px;display:grid;place-items:center;flex:none}
+  .icon:hover{background:var(--raised)}
+  .icon.on{color:var(--brass)}
+  #title{flex:1;min-width:0;white-space:nowrap;overflow:hidden;text-overflow:ellipsis;font-weight:600}
+  #robotButton{display:flex;align-items:center;gap:8px;height:44px;padding:0 12px;border-radius:10px;
+               font-size:15px}
+  #robotButton:hover{background:var(--raised)}
+  .dot{width:9px;height:9px;border-radius:50%;background:var(--soft);flex:none}
+  .online .dot{background:var(--good)}
+  .stop{background:var(--stop);color:#fff;font-weight:700;border-radius:10px;height:44px;padding:0 16px}
+  .stop:active{filter:brightness(.8)}
+  header .stop{position:relative;z-index:5}   /* stays on top, even when the menu is open */
+  #menu{display:none}
+
+  #talk{flex:1;overflow-y:auto;padding:24px 16px}
+  #lines{max-width:720px;margin:auto;display:flex;flex-direction:column;gap:22px}
+  .me{align-self:flex-end;max-width:82%;background:var(--raised);padding:10px 15px;
+      border-radius:16px 16px 4px 16px;white-space:pre-wrap;overflow-wrap:anywhere}
+  .him{display:flex;gap:13px}
+  .him .ring{margin-top:2px}
+  .him .words{flex:1;min-width:0}
+  .him p{margin:0;white-space:pre-wrap;overflow-wrap:anywhere}
+  .status{color:var(--soft)}
+  .seen{display:block;width:240px;max-width:100%;border-radius:10px;margin:0 0 6px}
+  .note{color:var(--soft);font-size:14px;margin-bottom:8px!important}
+  .moves{display:flex;flex-wrap:wrap;gap:6px;margin-top:9px}
+  .moves span{border:1px solid var(--line);border-radius:7px;padding:2px 9px;font-size:14px}
+  .moves .bad{border-color:var(--stop)}
+  .say{color:var(--soft);width:36px;height:36px;margin:4px 0 -8px -8px;display:grid;
+       place-items:center;border-radius:8px}
+  .say:hover{background:var(--raised);color:var(--text)}
+  .say svg{width:17px;height:17px}
+
+  #hello{max-width:720px;margin:5vh auto 0;display:grid;justify-items:start;gap:16px}
+  /* The orb: the big moving version of the ring. In a chat it pops up while he thinks or talks. */
+  canvas{display:block}
+  #hello canvas{width:210px;height:210px;margin:0 0 0 -14px}
+  #gate canvas{width:150px;height:150px;margin-left:-10px}
+  #orb{width:168px;height:0;opacity:0;margin:0 auto;transition:height .25s,opacity .25s;pointer-events:none}
+  #orb.on{height:168px;opacity:1}
+  @media (max-height:520px){#orb.on{height:72px;width:72px}#hello canvas{width:120px;height:120px}}
+  #hello h1{font-size:30px;line-height:1.2;margin:0;font-weight:650;text-wrap:balance}
+  .ideas{display:flex;flex-wrap:wrap;gap:8px}
+  .ideas button{border:1px solid var(--line);border-radius:10px;padding:9px 14px;font-size:15px}
+  .ideas button:hover{border-color:var(--brass)}
+
+  #write{padding:0 16px calc(14px + env(safe-area-inset-bottom))}
+  #box{max-width:720px;margin:auto;display:flex;align-items:flex-end;gap:4px;background:var(--raised);
+       border:1px solid var(--line);border-radius:16px;padding:5px}
+  #box:focus-within{border-color:var(--brass)}
+  #text{flex:1;min-width:0;border:0;background:none;outline:0;resize:none;padding:10px 6px 10px 11px;
+        max-height:160px;line-height:24px;height:44px}
+  #text::placeholder{color:var(--soft)}
+  #send{background:var(--brass);color:var(--on-brass);border-radius:12px}
+  #send:disabled{opacity:.4;cursor:default}
+  #mic.recording{background:var(--stop);color:#fff}
+  #roam{max-width:720px;margin:0 auto 10px;display:flex;align-items:center;justify-content:space-between;gap:12px;color:var(--soft)}
+  #roam[hidden]{display:none}
+  #roam button{border:1px solid var(--line);border-radius:10px;padding:8px 14px;color:var(--text);min-height:44px}
+  #roam button:hover{border-color:var(--brass)}
+  #tip{max-width:720px;margin:0 auto;color:var(--soft);font-size:14px;padding:0 6px}
+  #tip:not(:empty){padding-bottom:8px}
+
+  #robot{width:320px;border-left:1px solid var(--line);background:var(--side);overflow:auto;
+         padding:calc(12px + env(safe-area-inset-top)) 16px calc(20px + env(safe-area-inset-bottom));
+         -webkit-user-select:none;user-select:none}
+  #robot .top{display:flex;align-items:center;justify-content:space-between;font-weight:600}
+  #view{position:relative;background:#000;border-radius:12px;overflow:hidden;aspect-ratio:4/3;
+        margin:8px 0 14px;display:grid;place-items:center;color:#aab5be;font-size:14px;text-align:center}
+  #view img{position:absolute;inset:0;width:100%;height:100%;object-fit:contain}
+  #view span{padding:0 24px}
+  #from{position:absolute;left:8px;bottom:6px;font-size:12px;color:#fff;background:#0009;border-radius:6px;padding:1px 7px}
+  #from:empty{display:none}
+  #views{margin-bottom:14px}
+  #views[hidden]{display:none}
+  .pad{display:grid;grid-template-columns:repeat(3,1fr);gap:8px}
+  .pad button,.row button{background:var(--raised);border-radius:12px;min-height:46px;
+        display:grid;place-items:center;-webkit-touch-callout:none}
+  .pad button{height:62px;touch-action:none}
+  .pad button.on,.row button:active,.row button.on{background:var(--brass);color:var(--on-brass)}
+  .pad .stop{background:var(--stop);height:62px;padding:0}
+  .label{font-size:14px;color:var(--soft);margin:16px 0 6px}
+  .row{display:grid;grid-auto-flow:column;grid-auto-columns:1fr;gap:8px}
+  #robot .hint{padding:14px 0 0}
+
+  #shade{display:none;position:fixed;inset:0;background:#0009;z-index:4}
+
+  #gate{position:fixed;inset:0;background:var(--bg);z-index:9;display:grid;place-items:center;padding:20px}
+  #gate form{display:grid;gap:14px;width:100%;max-width:320px}
+  #gate h1{font-size:26px;margin:6px 0 0;line-height:1.2}
+  #gate label{color:var(--soft)}
+  #code{background:var(--raised);border:1px solid var(--line);border-radius:12px;padding:12px 14px;
+        font-size:26px;letter-spacing:.22em;width:100%;font-variant-numeric:tabular-nums}
+  #gate button{background:var(--brass);color:var(--on-brass);font-weight:650;border-radius:12px;height:48px}
+  #wrong{color:var(--stop);min-height:1.5em;margin:0}
+
+  @media (max-width:1060px){
+    #robot{position:fixed;right:0;top:0;bottom:0;z-index:5;width:min(340px,100vw)}
+  }
+  @media (max-width:760px){
+    #app{grid-template-columns:minmax(0,1fr)}
+    #menu{display:grid}
+    #side{position:fixed;left:0;top:0;bottom:0;width:min(300px,84vw);z-index:6;
+          transform:translateX(-102%);visibility:hidden}
+    .menuOpen #side{transform:none;visibility:visible}
+    .menuOpen #shade{display:block}
+    #chats .bin{opacity:1}
+    #robot{width:100vw;border:0}
+    #robotButton span:last-child{display:none}
+    #hello{margin-top:7vh}
+    #hello h1{font-size:26px}
+    .me{max-width:88%}
+  }
+</style>
+</head>
+<body>
+
+<div id="gate" hidden>
+  <form>
+    <canvas data-orb="name" aria-hidden="true"></canvas>
+    <h1>Hello. I'm Jarvis.</h1>
+    <label for="code">Type the 6-digit code shown on the laptop.</label>
+    <input id="code" inputmode="numeric" autocomplete="off" maxlength="7" required>
+    <button>Connect</button>
+    <p id="wrong" role="alert"></p>
+  </form>
+</div>
+
+<div id="app">
+  <nav id="side" aria-label="Chats">
+    <div class="brand"><div class="ring"></div>Jarvis</div>
+    <button id="new"><svg viewBox="0 0 24 24"><path d="M12 5v14M5 12h14"/></svg>New chat</button>
+    <ul id="chats"></ul>
+  </nav>
+
+  <main>
+    <header>
+      <button id="menu" class="icon" aria-label="Chats"><svg viewBox="0 0 24 24"><path d="M4 7h16M4 12h16M4 17h16"/></svg></button>
+      <div id="title">New chat</div>
+      <button id="voice" class="icon" aria-pressed="false" aria-label="Read answers aloud" title="Read answers aloud"></button>
+      <button id="robotButton" aria-label="Robot camera and driving"><span class="dot"></span><svg viewBox="0 0 24 24"><rect x="4" y="8" width="16" height="11" rx="3"/><path d="M12 8V4M9 13v1M15 13v1"/></svg><span>Robot</span></button>
+      <button class="stop" data-stop>STOP</button>
+    </header>
+
+    <div id="talk">
+      <div id="hello">
+        <canvas data-orb="name" aria-hidden="true"></canvas>
+        <h1>At your service. What shall we do?</h1>
+        <div class="ideas">
+          <button>Go exploring</button>
+          <button>What do you see?</button>
+          <button>Go forward for 2 seconds</button>
+          <button>Honk the horn</button>
+          <button>How do volcanoes work?</button>
+        </div>
+      </div>
+      <div id="lines" aria-live="polite"></div>
+    </div>
+
+    <form id="write">
+      <canvas id="orb" data-orb aria-hidden="true"></canvas>
+      <div id="roam" hidden><span id="roamText" role="status"></span><button type="button" id="roamStop">Stop exploring</button></div>
+      <div id="tip" role="status"></div>
+      <div id="box">
+        <textarea id="text" rows="1" placeholder="Message Jarvis" aria-label="Message Jarvis" enterkeyhint="send"></textarea>
+        <button id="mic" type="button" class="icon" aria-label="Talk"><svg viewBox="0 0 24 24"><rect x="9" y="3" width="6" height="11" rx="3"/><path d="M5 11a7 7 0 0 0 14 0M12 18v3"/></svg></button>
+        <button id="send" class="icon" aria-label="Send"></button>
+      </div>
+    </form>
+  </main>
+
+  <aside id="robot" aria-label="Robot" hidden>
+    <div class="top"><span id="robotState">Robot</span>
+      <button id="closeRobot" class="icon" aria-label="Close"><svg viewBox="0 0 24 24"><path d="M6 6l12 12M18 6L6 18"/></svg></button></div>
+    <div id="view"><span id="noVideo">Waiting for the camera</span><img id="video" alt="What the robot sees" hidden>
+      <small id="from"></small></div>
+    <div class="row" id="views" hidden><button data-view="front" class="on">Front</button><button data-view="back">Back</button></div>
+    <div class="pad">
+      <span></span><button data-hold="FORWARD 0.5" aria-label="Forward"><svg viewBox="0 0 24 24"><path d="M12 19V5M6 11l6-6 6 6"/></svg></button><span></span>
+      <button data-hold="LEFT 130" aria-label="Turn left"><svg viewBox="0 0 24 24"><path d="M19 12H5M11 6l-6 6 6 6"/></svg></button>
+      <button class="stop" data-stop>STOP</button>
+      <button data-hold="RIGHT 130" aria-label="Turn right"><svg viewBox="0 0 24 24"><path d="M5 12h14M13 6l6 6-6 6"/></svg></button>
+      <span></span><button data-hold="BACK 0.5" aria-label="Back"><svg viewBox="0 0 24 24"><path d="M12 5v14M6 13l6 6 6-6"/></svg></button><span></span>
+    </div>
+    <div class="label">Speed</div>
+    <div class="row" id="speeds"><button data-tap="SPEED 1">1</button><button data-tap="SPEED 2">2</button><button data-tap="SPEED 3">3</button><button data-tap="SPEED 4">4</button></div>
+    <div class="label">Sounds</div>
+    <div class="row"><button data-tap="SOUND beep">Horn</button><button data-tap="SOUND happy">Happy</button><button data-tap="SOUND tune">Tune</button></div>
+    <p class="hint">Hold an arrow to drive. On a keyboard, use W A S D while this panel is open, and Space to stop.</p>
+  </aside>
+</div>
+<div id="shade"></div>
+
+<script>
+const $ = id => document.getElementById(id);
+const wait = ms => new Promise(done => setTimeout(done, ms));
+const ICONS = {
+  send: '<svg viewBox="0 0 24 24"><path d="M12 19V5M6 11l6-6 6 6"/></svg>',
+  halt: '<svg viewBox="0 0 24 24"><rect x="7" y="7" width="10" height="10" rx="1.5" fill="currentColor"/></svg>',
+  loud: '<svg viewBox="0 0 24 24"><path d="M4 10v4h4l5 4V6L8 10zM16.5 9a4 4 0 0 1 0 6M19 6.5a8 8 0 0 1 0 11"/></svg>',
+  mute: '<svg viewBox="0 0 24 24"><path d="M4 10v4h4l5 4V6L8 10zM17 10l4 4M21 10l-4 4"/></svg>',
+  bin: '<svg viewBox="0 0 24 24"><path d="M5 7h14M10 7V4h4v3M7 7l1 13h8l1-13"/></svg>'
+};
+let chatId = null, busy = false, state = {chats: [], robot: false, voice: true, mic: true};
+
+async function post(address, data, raw) {
+  const answer = await fetch(address, {method: "POST", body: raw || JSON.stringify(data || {})});
+  if (answer.status === 401) { showGate(); throw new Error("code needed"); }
+  return answer;
+}
+let tipTimer;
+function tip(text, seconds = 6) {
+  $("tip").textContent = text;
+  clearTimeout(tipTimer);
+  if (text && seconds) tipTimer = setTimeout(() => $("tip").textContent = "", seconds * 1000);
+}
+
+// ---------------------------------------------------------------- the code
+function showGate() { $("gate").hidden = false; $("app").inert = true; $("code").focus(); }
+$("gate").querySelector("form").onsubmit = async e => {
+  e.preventDefault();
+  $("wrong").textContent = "";
+  try {
+    const answer = await fetch("/api/login", {method: "POST",
+      body: JSON.stringify({code: $("code").value.replace(/\D/g, "")})});
+    if (answer.ok) {
+      $("gate").hidden = true; $("app").inert = false; $("code").value = "";
+      refresh(); $("text").focus();
+    } else {
+      const why = (await answer.json()).error;
+      $("wrong").textContent = why === "wait" ? "Too many tries. Wait a minute, then try again."
+                                             : "That code doesn't match. Check the laptop's terminal.";
+      $("code").select();
+    }
+  } catch { $("wrong").textContent = "Can't reach the laptop. Is the Jarvis app still running?"; }
+};
+
+// ---------------------------------------------------------------- the list of chats
+async function refresh() {
+  try {
+    const answer = await fetch("/api/state");
+    if (answer.status === 401) return showGate();
+    state = await answer.json();
+  } catch { state.robot = false; state.lost = true; }
+  $("robotButton").classList.toggle("online", state.robot);
+  $("robotState").textContent = state.lost ? "Can't reach the laptop"
+                              : state.robot ? "Robot connected" : "Robot not connected";
+  $("voice").hidden = !state.voice;
+  $("mic").hidden = !state.mic;
+  $("views").hidden = !(state.views || []).includes("back");
+  const list = $("chats");
+  list.replaceChildren(...state.chats.map(chat => {
+    const li = document.createElement("li"), open = document.createElement("button"),
+          bin = document.createElement("button");
+    li.className = chat.id === chatId ? "on" : "";
+    open.className = "open"; open.textContent = chat.title; open.onclick = () => openChat(chat.id);
+    bin.className = "bin"; bin.innerHTML = ICONS.bin; bin.ariaLabel = "Delete " + chat.title;
+    bin.onclick = async () => {
+      if (!confirm("Delete this chat?\n\n" + chat.title)) return;
+      await post("/api/delete", {id: chat.id});
+      if (chat.id === chatId) newChat();
+      refresh();
+    };
+    li.append(open, bin);
+    return li;
+  }));
+  if (!state.chats.length) {
+    const li = document.createElement("li");
+    li.className = "hint"; li.textContent = "Your chats will appear here.";
+    list.append(li);
+  }
+}
+setInterval(() => { if (!document.hidden && $("gate").hidden && !busy) refresh(); }, 5000);
+
+function closeMenu() { document.body.classList.remove("menuOpen"); }
+$("menu").onclick = () => document.body.classList.add("menuOpen");
+$("shade").onclick = closeMenu;
+
+function newChat() {
+  endRoam();
+  if (busy) return tip("Let him finish answering first.");
+  chatId = null;
+  $("lines").replaceChildren(); $("hello").hidden = false; $("title").textContent = "New chat";
+  closeMenu(); refresh();
+}
+$("new").onclick = () => { newChat(); $("text").focus(); };
+
+async function openChat(id) {
+  if (busy) return tip("Let him finish answering first.");
+  const answer = await fetch("/api/chat?id=" + encodeURIComponent(id));
+  if (!answer.ok) return refresh();
+  const chat = await answer.json();
+  chatId = id;
+  $("title").textContent = chat.title; $("hello").hidden = true; $("lines").replaceChildren();
+  for (const m of chat.messages) m.role === "user" ? addMine(m.text) : finish(addHis(), m);
+  closeMenu(); refresh(); toBottom(true);
+}
+
+// ---------------------------------------------------------------- drawing messages
+function toBottom(always) {
+  const t = $("talk");
+  if (always || t.scrollHeight - t.scrollTop - t.clientHeight < 160) t.scrollTop = t.scrollHeight;
+}
+function addMine(text) {
+  const div = document.createElement("div");
+  div.className = "me"; div.textContent = text;
+  $("lines").append(div);
+}
+function addHis() {
+  const div = document.createElement("div");
+  div.className = "him";
+  div.innerHTML = '<div class="ring"></div><div class="words"><p class="status"></p><p class="said"></p></div>';
+  $("lines").append(div);
+  return div;
+}
+const NAMES = {FORWARD: "Forward", BACK: "Back", LEFT: "Left", RIGHT: "Right", STOP: "Stop",
+               SPEED: "Speed", SOUND: "Sound:"};
+function moveName(command) {
+  const [name, amount] = command.split(" ");
+  const unit = name === "FORWARD" || name === "BACK" ? " s" : name === "LEFT" || name === "RIGHT" ? "°" : "";
+  return NAMES[name] + (amount ? " " + amount + unit : "");
+}
+function showNote(div, note, photo) {
+  if (!note) return;
+  const p = document.createElement("p");
+  p.className = "note";
+  const seen = note.replace(/^\(Camera: |\)$/g, "");
+  p.textContent = seen === "not working" ? "The camera didn't answer" : "Camera: " + seen;
+  div.querySelector(".words").prepend(p);
+  if (photo) {
+    const img = document.createElement("img");
+    img.className = "seen"; img.src = photo; img.alt = "Photo the robot just took";
+    img.onload = () => toBottom();
+    div.querySelector(".words").prepend(img);
+  }
+}
+function finish(div, m) {
+  div.classList.remove("thinking");
+  div.querySelector(".status")?.remove();
+  div.querySelector(".said").textContent = m.text;
+  if (!div.querySelector(".note")) showNote(div, m.note);
+  const words = div.querySelector(".words");
+  if ((m.commands || []).length || m.robot === "stopped") {
+    const moves = document.createElement("div");
+    moves.className = "moves";
+    const labels = (m.commands || []).map(moveName);
+    if (m.robot === "offline") labels.push("Not sent: robot not connected");
+    if (m.robot === "stopped") labels.push("Not sent: STOP was pressed");
+    for (const label of labels) {
+      const chip = document.createElement("span");
+      chip.textContent = label;
+      if (label.startsWith("Not sent")) chip.className = "bad";
+      moves.append(chip);
+    }
+    words.append(moves);
+  }
+  if (state.voice && m.text) {
+    const say = document.createElement("button");
+    say.className = "say"; say.innerHTML = ICONS.loud; say.ariaLabel = say.title = "Read aloud";
+    say.onclick = () => { unlockSound(); speak(m.text, div); };
+    words.append(say);
+  }
+}
+
+// ---------------------------------------------------------------- sending a message
+function setBusy(on) {
+  busy = on; showOrb();
+  $("send").innerHTML = on ? ICONS.halt : ICONS.send;
+  $("send").ariaLabel = on ? "Stop answering" : "Send";
+  $("send").disabled = !on && !$("text").value.trim();
+}
+async function ask(text) {
+  text = text.trim();
+  if (!text) return;
+  // "stop" always goes through, even while he's answering something else
+  if (/^(jarvis,? )?(stop|halt|freeze)[.!]*$/i.test(text) && busy) { $("text").value = ""; return stopAll(); }
+  if (busy) return tip("Let him finish answering first.");
+  endRoam();
+  if (/^(please |jarvis,? )*(go |start |let's go )?(explore|exploring)( on your own| the room| around)?[.!]*$/i.test(text)) {
+    $("text").value = ""; grow(); return roam();
+  }
+  $("text").value = ""; grow(); setBusy(true); unlockSound(); hush(); tip("");
+  $("hello").hidden = true;
+  addMine(text);
+  const div = addHis();
+  div.classList.add("thinking");
+  div.querySelector(".status").textContent = "Thinking";
+  toBottom(true);
+  let raw = "", done = null;
+  try {
+    const answer = await post("/api/chat", {id: chatId, text});
+    const reader = answer.body.getReader(), decoder = new TextDecoder();
+    let left = "";
+    while (true) {
+      const {value, done: end} = await reader.read();
+      if (end) break;
+      left += decoder.decode(value, {stream: true});
+      const lines = left.split("\n");
+      left = lines.pop();
+      for (const line of lines) {
+        const event = JSON.parse(line);
+        if (event.type === "start") { chatId = event.id; $("title").textContent = event.title; }
+        else if (event.type === "status") div.querySelector(".status").textContent = event.text;
+        else if (event.type === "look") showNote(div, event.note, event.photo);
+        else if (event.type === "text") {
+          raw += event.text;
+          div.querySelector(".status").textContent = "";
+          div.querySelector(".said").textContent = raw.replace(/\s*\[[^\]]*(\]|$)/g, "");   // hide [FORWARD 2]
+        }
+        else if (event.type === "done") done = event.message;
+      }
+      toBottom();
+    }
+  } catch (error) { console.error(error); }
+  finish(div, done || {text: "I lost the connection to the laptop. Is the Jarvis app still running?"});
+  setBusy(false); toBottom(); refresh();
+  if (done && voiceOn && state.voice) speak(done.text, div);
+}
+$("write").onsubmit = e => {
+  e.preventDefault();
+  if (busy && !$("text").value.trim()) post("/api/cancel"); else ask($("text").value);
+};
+function grow() {
+  $("text").style.height = "44px";
+  $("text").style.height = Math.min($("text").scrollHeight, 160) + "px";
+  setBusy(busy);
+}
+$("text").oninput = grow;
+$("text").onkeydown = e => {
+  if (e.key === "Enter" && !e.shiftKey && !e.isComposing) { e.preventDefault(); $("write").requestSubmit(); }
+};
+document.querySelectorAll(".ideas button").forEach(b => b.onclick = () => ask(b.textContent));
+
+// ---------------------------------------------------------------- his voice, on this device
+const player = new Audio();
+const SILENCE = "data:audio/wav;base64,UklGRiQAAABXQVZFZm10IBAAAAABAAEAQB8AAIA+AAACABAAZGF0YQAAAAA=";
+let talking = false, loudness = [];   // loudness: how loud his voice is, 60 times a second
+let voiceOn = localStorage.getItem("voice") === "on", unlocked = false, speech = 0;
+function unlockSound() {   // phones only allow sound after a tap
+  if (unlocked) return;
+  unlocked = true;
+  player.src = SILENCE; player.play().catch(() => unlocked = false);
+}
+function hush() {
+  speech++; player.pause(); talking = false; showOrb();
+  document.querySelectorAll(".speaking").forEach(d => d.classList.remove("speaking"));
+}
+async function speak(text, div) {
+  hush();
+  const mine = speech;
+  try {
+    const answer = await post("/api/speak", {text});
+    if (!answer.ok) throw new Error("no voice");
+    const sound = await answer.arrayBuffer(), loud = measure(sound);
+    const link = URL.createObjectURL(new Blob([sound], {type: "audio/wav"}));
+    if (mine !== speech) return URL.revokeObjectURL(link);   // something newer started
+    player.src = link;
+    player.onended = () => { div.classList.remove("speaking"); URL.revokeObjectURL(link); talking = false; showOrb(); };
+    await player.play();
+    if (mine !== speech) return;
+    loudness = loud; talking = true; showOrb();
+    div.classList.add("speaking");
+  } catch { if (mine === speech) tip("Couldn't play his voice. Tap the speaker under his answer to try again."); }
+}
+function showVoice() {
+  $("voice").innerHTML = voiceOn ? ICONS.loud : ICONS.mute;
+  $("voice").classList.toggle("on", voiceOn);
+  $("voice").ariaPressed = voiceOn;
+}
+$("voice").onclick = () => {
+  voiceOn = !voiceOn; localStorage.setItem("voice", voiceOn ? "on" : "off");
+  if (voiceOn) unlockSound(); else hush();
+  showVoice(); tip(voiceOn ? "He'll read his answers aloud on this device." : "He'll stay quiet on this device.", 3);
+};
+
+// ---------------------------------------------------------------- the orb
+function measure(wav) {   // reads the sound file and works out how loud it is, 60 times a second
+  const rate = new DataView(wav).getUint32(24, true), step = Math.round(rate / 60);
+  const sound = new Int16Array(wav, 44, (wav.byteLength - 44) >> 1), out = [];
+  for (let i = 0; i < sound.length; i += step) {
+    let sum = 0, n = 0;
+    for (let j = i; j < i + step && j < sound.length; j += 4) { sum += sound[j] ** 2; n++; }
+    out.push(Math.sqrt(sum / n));
+  }
+  const top = Math.max(...out, 1);
+  return out.map(x => (x / top) ** .7);   // 0 = silent, 1 = his loudest
+}
+function loudAt(ago) {   // how loud he was, `ago` steps before right now
+  return talking && !player.paused ? loudness[Math.floor(player.currentTime * 60) - ago] || 0 : 0;
+}
+function showOrb() {
+  const on = busy || talking || !!roaming;
+  if ($("orb").classList.contains("on") === on) return;
+  $("orb").classList.toggle("on", on);
+  setTimeout(toBottom, 280);
+}
+const calm = matchMedia("(prefers-reduced-motion:reduce)");
+let loudNow = 0, spin = 0, lastDraw = 0;
+function drawOrb(canvas, color) {
+  const size = canvas.clientWidth, sharp = devicePixelRatio || 1;
+  if (canvas.width !== Math.round(size * sharp)) canvas.width = canvas.height = Math.round(size * sharp);
+  const pen = canvas.getContext("2d"), R = size / 2, named = canvas.dataset.orb === "name";
+  pen.setTransform(sharp, 0, 0, sharp, R * sharp, R * sharp);
+  pen.clearRect(-R, -R, size, size);
+  pen.strokeStyle = pen.fillStyle = color;
+  const arc = (r, from, to, width, see) => {
+    pen.globalAlpha = see; pen.lineWidth = R * width;
+    pen.beginPath(); pen.arc(0, 0, R * r, from, to); pen.stroke();
+  };
+  const grow = 1 + loudNow * .05;
+  // outer rings, turning in opposite directions
+  for (const [from, long] of [[0, 1.5], [1.75, .5], [2.5, 2.2], [5, .9]])
+    arc(.60 * grow, spin + from, spin + from + long, .045, .95);
+  for (const [from, long] of [[.3, 2.4], [3.1, .35], [3.7, 2.2]])
+    arc(.51 * grow, from - spin * 1.6, from + long - spin * 1.6, .015, .6);
+  for (let i = 0; i < 60; i++) {   // little marks, like a gauge
+    const a = i * Math.PI / 30 + spin * .4;
+    arc(.44, a, a + (i % 5 ? .02 : .05), .05, i % 5 ? .35 : .8);
+  }
+  // his voice: bars all the way round. New sound starts at the top and runs down both sides.
+  for (let i = 0; i < 72; i++) {
+    const side = Math.min(i, 72 - i), a = i * Math.PI / 36 - Math.PI / 2;
+    const tall = .012 + .25 * loudAt(side) * (1 - side / 60) * (.65 + .35 * Math.sin(i * 2.4));
+    pen.globalAlpha = .35 + .65 * Math.min(1, tall * 6); pen.lineWidth = R * .022;
+    pen.beginPath();
+    pen.moveTo(Math.cos(a) * R * .69, Math.sin(a) * R * .69);
+    pen.lineTo(Math.cos(a) * R * (.69 + tall), Math.sin(a) * R * (.69 + tall)); pen.stroke();
+  }
+  // the middle: a glow, and his name or a dot
+  const glow = pen.createRadialGradient(0, 0, 0, 0, 0, R * .42);
+  glow.addColorStop(0, color); glow.addColorStop(1, "transparent");
+  pen.globalAlpha = .14 + .5 * loudNow; pen.fillStyle = glow;
+  pen.beginPath(); pen.arc(0, 0, R * .42, 0, 7); pen.fill();
+  pen.globalAlpha = 1; pen.fillStyle = color;
+  if (named) {
+    pen.font = `600 ${R * .15}px system-ui,"Segoe UI",sans-serif`;
+    pen.textAlign = "center"; pen.textBaseline = "middle"; pen.fillText("J A R V I S", 0, 0);
+  } else { pen.beginPath(); pen.arc(0, 0, R * (.1 + .1 * loudNow), 0, 7); pen.fill(); }
+}
+function moveOrbs(now) {
+  requestAnimationFrame(moveOrbs);
+  const passed = Math.min(.1, (now - lastDraw) / 1000); lastDraw = now;
+  loudNow += (loudAt(0) - loudNow) * Math.min(1, passed * 22);   // smooth, so it doesn't flicker
+  spin += passed * (busy ? 2.2 : talking ? .7 : .22) * (calm.matches ? .1 : 1);
+  document.body.style.setProperty("--loud", loudNow.toFixed(2));
+  const color = getComputedStyle(document.body).getPropertyValue("--brass").trim();
+  document.querySelectorAll("[data-orb]").forEach(c => { if (c.offsetHeight) drawOrb(c, color); });
+}
+
+// ---------------------------------------------------------------- exploring on his own
+let roaming = null;   // he only keeps going while this page keeps asking for the next step
+const ROAM_ENDS = {
+  stopped: "Stopped.", takeover: "You're driving now, so he stopped exploring.",
+  rest: "He's explored for a while, so he's having a rest.", dark: "It's too dark for him to see.",
+  blind: "He stopped, because his camera isn't answering.", offline: "He can't explore: the robot isn't connected.",
+  busy: "He's already exploring for another device."};
+function endRoam() {
+  if (!roaming) return;
+  roaming = null; $("roam").hidden = true; hush();
+}
+async function roam() {
+  if (!confirm("Is he on the floor, away from stairs?\n\nHe can't see edges, stairs or glass, so stay close. " +
+               "Press STOP any time.")) return;
+  unlockSound(); hush();
+  if (state.voice && !voiceOn) { voiceOn = true; localStorage.setItem("voice", "on"); showVoice(); }
+  const me = roaming = {};
+  $("roam").hidden = false; $("roamText").textContent = "Having a look around"; tip(""); showOrb();
+  let first = true, end = null;
+  while (roaming === me) {
+    let step;
+    try { step = await (await post("/api/explore", {id: chatId, first})).json(); }
+    catch { end = "lost"; break; }
+    first = false;
+    if (roaming !== me) return;
+    if (step.message) {
+      chatId = step.id; $("title").textContent = step.title; $("hello").hidden = true;
+      const div = addHis();
+      showNote(div, step.note, step.photo); finish(div, step.message); toBottom(true);
+      setTimeout(() => toBottom(true), 400);   // again, once the photo has its full size
+      if (voiceOn && state.voice) {
+        await speak(step.message.text, div);
+        while (talking && roaming === me) await wait(100);
+      } else await wait(3000);
+    }
+    if (step.end) { end = step.end; break; }
+    if (step.move) $("roamText").textContent = moveName(step.move);
+  }
+  if (roaming !== me) return;
+  endRoam(); refresh();
+  tip(ROAM_ENDS[end] || "He stopped, because I lost the connection to the laptop.", 8);
+}
+$("roamStop").onclick = stopAll;
+document.addEventListener("visibilitychange", () => { if (document.hidden && roaming) stopAll(); });
+
+// ---------------------------------------------------------------- the microphone
+let recording = null;
+$("mic").onclick = async () => {
+  if (recording) return stopRecording();
+  if (!navigator.mediaDevices)   // browsers only allow this on the laptop itself (localhost)
+    return $("text").focus(), tip("To talk on this device, tap the microphone on your phone's keyboard.", 10);
+  unlockSound(); hush();
+  try {
+    const stream = await navigator.mediaDevices.getUserMedia({audio: true});
+    const context = new AudioContext(), source = context.createMediaStreamSource(stream),
+          node = context.createScriptProcessor(4096, 1, 1), pieces = [];
+    node.onaudioprocess = e => pieces.push(new Float32Array(e.inputBuffer.getChannelData(0)));
+    source.connect(node); node.connect(context.destination);
+    recording = {stream, context, pieces, timer: setTimeout(stopRecording, 50000)};
+    $("mic").classList.add("recording"); $("mic").ariaLabel = "Finish talking";
+    tip("Listening. Tap the microphone again when you're done.", 0);
+  } catch { tip("The browser didn't allow the microphone. Check its permission for this page."); }
+};
+async function stopRecording() {
+  const {stream, context, pieces, timer} = recording;
+  recording = null; clearTimeout(timer);
+  stream.getTracks().forEach(t => t.stop());
+  const rate = context.sampleRate; context.close();
+  $("mic").classList.remove("recording"); $("mic").ariaLabel = "Talk";
+  tip("Working out what you said", 0);
+  const all = new Float32Array(pieces.reduce((n, p) => n + p.length, 0));
+  let at = 0; for (const p of pieces) { all.set(p, at); at += p.length; }
+  const step = rate / 16000, out = new Int16Array(Math.floor(all.length / step));
+  for (let i = 0; i < out.length; i++) {   // average the samples in between, down to 16,000 a second
+    let sum = 0, n = 0;
+    for (let j = Math.floor(i * step); j < Math.min((i + 1) * step, all.length); j++) { sum += all[j]; n++; }
+    out[i] = Math.max(-1, Math.min(1, n ? sum / n : 0)) * 32767;
+  }
+  try {
+    const {text} = await (await post("/api/listen", null, out.buffer)).json();
+    if (text) { tip(""); ask(text); } else tip("I didn't catch that. Try again a little closer.");
+  } catch { tip("Couldn't send the recording to the laptop."); }
+}
+
+// ---------------------------------------------------------------- the robot panel
+let watching = false, held = null, keysDown = [], taps = [];
+function openRobot(open) {
+  $("robot").hidden = !open; $("robotButton").classList.toggle("icon-on", open);
+  $("robotButton").ariaExpanded = open;
+  release();
+  if (open && !watching) watch();
+}
+$("robotButton").onclick = () => openRobot($("robot").hidden);
+$("closeRobot").onclick = () => openRobot(false);
+
+let view = "front";
+document.querySelectorAll("[data-view]").forEach(b => b.onclick = () => {
+  view = b.dataset.view;
+});
+// Like a car: while he's reversing (and for a second after), show the back camera.
+let reverseUntil = 0, noBackUntil = 0;
+function viewNow() {
+  if (held && held.startsWith("BACK")) reverseUntil = Date.now() + 1000;
+  const reversing = Date.now() < reverseUntil && Date.now() > noBackUntil && !$("views").hidden;
+  return reversing ? "back" : view;
+}
+async function watch() {   // one picture after another = video, only while the panel is open
+  watching = true;
+  let link = null, number = 0, showing = null;
+  while (!$("robot").hidden) {
+    if (document.hidden) { await wait(500); continue; }
+    try {
+      if (showing !== viewNow()) {
+        showing = viewNow(); number = 0;
+        document.querySelectorAll("[data-view]").forEach(b => b.classList.toggle("on", b.dataset.view === showing));
+      }
+      const automatic = showing !== view;      // he's reversing, so don't wait long for the back camera
+      const answer = await fetch(`/api/camera.jpg?view=${showing}&after=${number}`,   // waits for the next new picture
+                                 {signal: AbortSignal.timeout(automatic ? 1500 : 15000)})
+        .catch(e => { if (automatic) return null; throw e; });
+      if (automatic && !(answer && answer.ok)) { noBackUntil = Date.now() + 10000; continue; }
+      if (!answer.ok) throw new Error();
+      if (answer.headers.get("X-Reversing") === "1") reverseUntil = Date.now() + 1000;
+      if (showing !== viewNow()) continue;
+      $("from").textContent = (automatic ? "Reversing: " : "") + (answer.headers.get("X-From") || "");
+      number = answer.headers.get("X-Number") || 0;
+      const next = URL.createObjectURL(await answer.blob());
+      $("video").src = next; $("video").hidden = false;
+      if (link) URL.revokeObjectURL(link);
+      link = next;
+    } catch { $("video").hidden = true; $("from").textContent = ""; $("noVideo").textContent = "No picture. Is the robot switched on?"; await wait(2000); }
+  }
+  watching = false;
+}
+
+async function drive(command) {
+  try {
+    const {ok} = await (await post("/api/drive", {c: command})).json();
+    if (!ok) { $("robotState").textContent = "Robot not connected"; await wait(300); }
+    return ok;
+  } catch { $("robotState").textContent = "Can't reach the laptop"; await wait(300); }
+}
+// Sends one command at a time. Each move only lasts half a second, so if this device
+// disappears the robot stops by itself.
+(async function driver() {
+  let moving = false;
+  while (true) {
+    if (taps.length) await drive(taps.shift());
+    else if (held) { moving = true; await drive(held); await wait(150); }
+    else if (moving) { moving = false; await drive("STOP"); }
+    else await wait(20);
+  }
+})();
+function release() { held = null; keysDown = []; showHeld(); }
+function showHeld() {
+  document.querySelectorAll("[data-hold]").forEach(b => b.classList.toggle("on", b.dataset.hold === held));
+}
+document.querySelectorAll("[data-hold]").forEach(b => {
+  b.onpointerdown = e => { e.preventDefault(); held = b.dataset.hold; showHeld(); };
+  b.oncontextmenu = e => e.preventDefault();
+});
+["pointerup", "pointercancel", "blur"].forEach(n => addEventListener(n, release));
+document.addEventListener("visibilitychange", release);
+document.querySelectorAll("[data-tap]").forEach(b => b.onclick = () => {
+  taps.push(b.dataset.tap);
+  if (b.parentElement.id === "speeds")
+    [...b.parentElement.children].forEach(x => x.classList.toggle("on", x === b));
+});
+
+async function stopAll() {   // doesn't wait in line behind anything
+  release(); taps = []; endRoam();
+  try {
+    const {ok} = await (await post("/api/stop")).json();
+    tip(ok ? "Stopped." : "Couldn't reach the robot. If it's moving, switch off its battery box.", ok ? 3 : 0);
+  } catch { tip("Couldn't reach the laptop. If the robot is moving, switch off its battery box.", 0); }
+}
+document.querySelectorAll("[data-stop]").forEach(b => b.onclick = stopAll);
+
+const KEYS = {KeyW: "FORWARD 0.5", KeyS: "BACK 0.5", KeyA: "LEFT 130", KeyD: "RIGHT 130",
+              ArrowUp: "FORWARD 0.5", ArrowDown: "BACK 0.5", ArrowLeft: "LEFT 130", ArrowRight: "RIGHT 130"};
+addEventListener("keydown", e => {
+  if (e.key === "Escape") { closeMenu(); return; }
+  if ($("robot").hidden || e.ctrlKey || e.metaKey || e.altKey ||
+      /TEXTAREA|INPUT/.test(document.activeElement.tagName)) return;
+  if (e.code !== "Space" && !KEYS[e.code]) return;
+  e.preventDefault();
+  if (e.repeat) return;
+  if (e.code === "Space") return stopAll();
+  keysDown = keysDown.filter(k => k !== e.code).concat(e.code);
+  held = KEYS[e.code]; showHeld();
+});
+addEventListener("keyup", e => {
+  if (!keysDown.includes(e.code)) return;
+  keysDown = keysDown.filter(k => k !== e.code);
+  held = KEYS[keysDown[keysDown.length - 1]] || null; showHeld();
+});
+
+showVoice(); setBusy(false); refresh(); requestAnimationFrame(moveOrbs);
+</script>
+</body>
+</html>
