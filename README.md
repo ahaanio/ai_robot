@@ -13,4 +13,4 @@ we have to wire up the battery pack. Take the red power wire and put it to the 1
 and wire it to the negative rail of the breadboard to get a common ground. Then, take another jumper wire, attach one end to the 
 negative rail and another wire to the GND screw terminal on the L298N. Then, take the motor wires and attach them to each side
 of the L298N. Make sure to test the motors to make sure the placement of the wires are correct. Then, strap on the power bank on the chassis
-to power the esp32. Then, turn on the battery pack and connect the esp32 to the power bank, connect a device, and drive it! 
+to power the esp32. Then, turn on the battery pack and connect the esp32 to the power bank. The code for the web server is on the esp32, so all you have to do is type in the web address on the device you want to use. Then, you can control the robot directly from the device.
